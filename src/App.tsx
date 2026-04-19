@@ -11,6 +11,22 @@
 import { useState, useEffect, useRef, useCallback, MouseEvent } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Clock, Settings, History, RefreshCcw, AlertCircle, Play, Square, Minus, Plus, GripVertical, Crosshair, HelpCircle, Move } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+
+// Native Click Helper
+const nativeClick = async (x: number, y: number) => {
+  if (Capacitor.getPlatform() === 'android') {
+    try {
+      // @ts-ignore
+      const { AutoClicker } = Capacitor.Plugins;
+      if (AutoClicker) {
+        await AutoClicker.performClick({ x: Math.round(x), y: Math.round(y) });
+      }
+    } catch (e) {
+      console.error('Native click failed:', e);
+    }
+  }
+};
 
 // --- Types ---
 interface ClickLog {
@@ -124,6 +140,9 @@ export default function App() {
       coordinates: { ...coords }
     };
     setLogs(prev => [newLog, ...prev].slice(0, 10));
+
+    // Call Native Click for Android
+    nativeClick(pixelCoords.x, pixelCoords.y);
     
     // Ripple effect for the single target
     const ripple = document.createElement('div');
