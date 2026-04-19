@@ -1,0 +1,6 @@
+{
+  "name": "VinaTime Precision",
+  "description": "High-precision clock synced with Vietnam time (Asia/Ho_Chi_Minh) with an automated click scheduler for micro-second accuracy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
