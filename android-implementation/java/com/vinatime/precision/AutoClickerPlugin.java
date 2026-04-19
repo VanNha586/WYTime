@@ -25,7 +25,14 @@ public class AutoClickerPlugin extends Plugin {
             ret.put("success", true);
             call.resolve(ret);
         } else {
-            call.reject("Accessibility Service not running. Please enable it in Settings.");
+            call.reject("ACCESSIBILITY_DISABLED");
         }
+    }
+
+    @PluginMethod
+    public void checkAccessibility(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("enabled", AutoClickService.instance != null);
+        call.resolve(ret);
     }
 }

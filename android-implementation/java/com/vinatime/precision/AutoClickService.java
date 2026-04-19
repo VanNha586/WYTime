@@ -19,9 +19,22 @@ public class AutoClickService extends AccessibilityService {
             Path path = new Path();
             path.moveTo(x, y);
             GestureDescription.Builder builder = new GestureDescription.Builder();
-            GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, 10);
+            // Start at 0ms, duration 50ms for a solid tap
+            GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, 50);
             builder.addStroke(stroke);
-            dispatchGesture(builder.build(), null, null);
+            
+            dispatchGesture(builder.build(), new AccessibilityService.GestureResultCallback() {
+                @Override
+                public void onCompleted(GestureDescription gestureDescription) {
+                    super.onCompleted(gestureDescription);
+                    // System-level click successful
+                }
+
+                @Override
+                public void onCancelled(GestureDescription gestureDescription) {
+                    super.onCancelled(gestureDescription);
+                }
+            }, null);
         }
     }
 

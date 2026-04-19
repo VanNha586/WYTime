@@ -3,14 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
 import { useState, useEffect, useRef, useCallback, MouseEvent } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Clock, Settings, History, RefreshCcw, AlertCircle, Play, Square, Minus, Plus, GripVertical, Crosshair, HelpCircle, Move } from 'lucide-react';
+import { Clock, Settings, History as HistoryIcon, RefreshCcw, Play, Square, Minus, Plus, Move } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 
 // Native Click Helper
@@ -51,17 +46,42 @@ export default function App() {
   const [sync, setSync] = useState<TimeSync | null>(null);
   const [targetTimeStr, setTargetTimeStr] = useState<string>('23:59:58');
   const [targetMillis, setTargetMillis] = useState<number>(0);
+  const [manualOffset, setManualOffset] = useState<number>(0);
   const [coords, setCoords] = useState<{ x: number; y: number }>({ x: 50, y: 50 }); // percentage
   const [pixelCoords, setPixelCoords] = useState<{ x: number; y: number }>({ x: 0, y: 0 }); // physical
   const [isArmed, setIsArmed] = useState(false);
+  const [showTarget, setShowTarget] = useState(true);
   const [logs, setLogs] = useState<ClickLog[]>([]);
   const [status, setStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [accessEnabled, setAccessEnabled] = useState<boolean | null>(null);
   const [panelPos, setPanelPos] = useState({ x: 20, y: 150 });
   
   // --- Refs ---
   const requestRef = useRef<number>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
   const lastClickRef = useRef<number>(0);
+
+  // --- Accessibility Check ---
+  const checkAccessibility = useCallback(async () => {
+    if (Capacitor.getPlatform() === 'android') {
+      try {
+        // @ts-ignore
+        const { AutoClicker } = Capacitor.Plugins;
+        if (AutoClicker) {
+          const { enabled } = await AutoClicker.checkAccessibility();
+          setAccessEnabled(enabled);
+        }
+      } catch (e) {
+        console.error('Accessibility check failed:', e);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    checkAccessibility();
+    // Re-check when window regains focus (user might have come back from settings)
+    window.addEventListener('focus', checkAccessibility);
+    return () => window.removeEventListener('focus', checkAccessibility);
+  }, [checkAccessibility]);
 
   // Update pixel coords when coords (percentage) or window size changes
   useEffect(() => {
@@ -76,19 +96,32 @@ export default function App() {
     return () => window.removeEventListener('resize', updatePixels);
   }, [coords]);
 
-  // --- Sync Logic ---
+  // --- Sync Logic (Multi-sample Precision) ---
   const syncTime = useCallback(async () => {
     setStatus('syncing');
+    let bestOffset = 0;
+    let minLatency = Infinity;
+    const samples = 4;
+
     try {
-      const start = Date.now();
-      const response = await fetch(TIME_API_URL);
-      const data = await response.json();
-      const end = Date.now();
-      const latency = (end - start) / 2;
-      const apiTime = new Date(data.dateTime).getTime();
-      const systemTimeAtApiMoment = end - latency;
-      const offset = apiTime - systemTimeAtApiMoment;
-      setSync({ offset, latency, lastSynced: end });
+      for (let i = 0; i < samples; i++) {
+        const start = Date.now();
+        const apiResponse = await window.fetch(TIME_API_URL + `&cb=${Math.random()}`);
+        const data = await apiResponse.json();
+        const end = Date.now();
+        const latency = (end - start) / 2;
+        
+        if (latency < minLatency) {
+          minLatency = latency;
+          const apiTime = new Date(data.dateTime).getTime();
+          const systemTimeAtApiMoment = end - latency;
+          bestOffset = apiTime - systemTimeAtApiMoment;
+        }
+        // Small delay between samples
+        await new Promise(r => setTimeout(r, 100));
+      }
+      
+      setSync({ offset: bestOffset, latency: minLatency, lastSynced: Date.now() });
       setStatus('synced');
     } catch (err) {
       console.error('Sync failed:', err);
@@ -105,7 +138,7 @@ export default function App() {
   // --- Clock Loop ---
   const updateClock = useCallback(() => {
     const now = Date.now();
-    const adjustedTime = now + (sync?.offset || 0);
+    const adjustedTime = now + (sync?.offset || 0) + manualOffset;
     setCurrentTime(adjustedTime);
 
     // Trigger Logic for Single-Target
@@ -142,23 +175,22 @@ export default function App() {
     setLogs(prev => [newLog, ...prev].slice(0, 10));
 
     // Call Native Click for Android
-    nativeClick(pixelCoords.x, pixelCoords.y);
+    nativeClick(pixelCoords.x, pixelCoords.y).then(res => {
+        // Handle specifically for accessibility disabled
+    }).catch(err => {
+        if (err.message === 'ACCESSIBILITY_DISABLED') {
+            setAccessEnabled(false);
+            alert("Vui lòng bật Dịch vụ Hỗ trợ (Accessibility) cho VinaTime trong Cài đặt để ứng dụng có thể nhấp chuột!");
+        }
+    });
     
     // Ripple effect for the single target
     const ripple = document.createElement('div');
-    ripple.className = 'absolute w-12 h-12 bg-red-500 rounded-full animate-ping pointer-events-none transform -translate-x-1/2 -translate-y-1/2 z-50';
-    ripple.style.left = `${coords.x}%`;
-    ripple.style.top = `${coords.y}%`;
-    stageRef.current?.appendChild(ripple);
+    ripple.className = 'fixed w-12 h-12 bg-red-500 rounded-full animate-ping pointer-events-none transform -translate-x-1/2 -translate-y-1/2 z-[1000000]';
+    ripple.style.left = `${coords.x}vw`;
+    ripple.style.top = `${coords.y}vh`;
+    document.body.appendChild(ripple);
     setTimeout(() => ripple.remove(), 1000);
-  };
-
-  const handleStageClick = (e: MouseEvent<HTMLDivElement>) => {
-    if (!stageRef.current) return;
-    const rect = stageRef.current.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 100;
-    const y = ((e.clientY - rect.top) / rect.height) * 100;
-    setCoords({ x, y });
   };
 
   const formatTime = (time: number) => {
@@ -191,11 +223,32 @@ export default function App() {
         <div className="p-3 bg-white/5 cursor-grab active:cursor-grabbing border-b border-white/10 flex justify-center">
           <Move className="w-5 h-5 text-white/20" />
         </div>
-        <div className="flex flex-col items-center py-2 space-y-4">
-          <button onClick={() => setIsArmed(!isArmed)} className={`p-3 rounded-full transition-all active:scale-90 ${isArmed ? 'bg-red-500 text-white' : 'bg-green-600 text-white'}`}>
-            {isArmed ? <Square className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current" />}
-          </button>
+          <div className="flex flex-col items-center py-2 space-y-4">
+            <button 
+              onClick={() => {
+                if (accessEnabled === false) {
+                  alert("Vui lòng bật Dịch vụ Hỗ trợ để bắt đầu!");
+                  return;
+                }
+                setIsArmed(!isArmed);
+              }} 
+              className={`p-3 rounded-full transition-all active:scale-90 ${accessEnabled === false ? 'bg-gray-600 grayscale cursor-not-allowed' : (isArmed ? 'bg-red-500 text-white' : 'bg-green-600 text-white')}`}
+            >
+              {isArmed ? <Square className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current" />}
+            </button>
+          
           <div className="w-8 h-px bg-white/10" />
+          
+          <button onClick={() => setShowTarget(true)} className="p-3 text-green-400 hover:bg-white/5 rounded-xl transition-all active:scale-90">
+            <Plus className="w-5 h-5" />
+          </button>
+          
+          <button onClick={() => setShowTarget(false)} className="p-3 text-red-400 hover:bg-white/5 rounded-xl transition-all active:scale-90">
+             <Minus className="w-5 h-5" />
+          </button>
+
+          <div className="w-8 h-px bg-white/10" />
+          
           <button onClick={() => setPanelPos({ x: 20, y: 150 })} className="p-3 text-white/20 hover:text-white"><RefreshCcw className="w-4 h-4" /></button>
         </div>
       </motion.div>
@@ -215,15 +268,29 @@ export default function App() {
                   {status}
                 </span>
                 <span>•</span>
+                <span className="flex items-center gap-1">
+                   <div className={`w-1.5 h-1.5 rounded-full ${accessEnabled === true ? 'bg-blue-500' : 'bg-red-500 animate-pulse'}`} />
+                   ACCESSIBILITY: {accessEnabled === true ? 'READY' : (accessEnabled === false ? 'DISABLED' : 'CHECKING...')}
+                </span>
+                <span>•</span>
                 <span>Vietnam (GMT+7)</span>
                 {sync && (<span>• LATENCY: {sync.latency.toFixed(0)}ms</span>)}
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-3 bg-white/5 px-4 py-2 rounded-xl border border-white/5">
-             <span className="text-[10px] font-mono text-white/40 uppercase">Single Target Mode</span>
-             <div className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-          </div>
+          <button 
+            onClick={() => status !== 'syncing' && syncTime()} 
+            className={`flex items-center gap-3 bg-white/5 px-4 py-2 rounded-xl border border-white/5 hover:bg-white/10 transition-all active:scale-95 group ${status === 'syncing' ? 'cursor-wait opacity-80' : 'cursor-pointer'}`}
+            title="Click to re-sync atomic time"
+          >
+             <div className="flex flex-col items-end">
+               <span className="text-[10px] font-mono text-white/40 uppercase group-hover:text-red-400 transition-colors">
+                 {status === 'syncing' ? 'Synchronizing...' : 'Single Target Mode'}
+               </span>
+               <span className="text-[8px] font-mono text-white/20 uppercase tracking-tighter">Click to Sync Atomic</span>
+             </div>
+             <div className={`w-1.5 h-1.5 rounded-full ${status === 'syncing' ? 'bg-yellow-500 animate-ping' : 'bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.5)]'}`} />
+          </button>
         </header>
 
         {/* Global Clock Dashboard */}
@@ -240,92 +307,60 @@ export default function App() {
             <p className="mt-6 text-white/30 text-[10px] font-mono uppercase tracking-[0.5em] font-light">Precision Atomic Clock Reference</p>
         </section>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Settings Card */}
-          <section className="space-y-6 p-6 rounded-2xl bg-white/5 border border-white/10 shadow-xl overflow-hidden relative">
-            <div className="flex items-center gap-2 text-sm font-semibold text-white/60 mb-2 uppercase tracking-tight">
-              <Settings className="w-4 h-4" /> AUTO-CLICK CONFIGURATION
+        {/* Settings Card */}
+        <section className="space-y-6 p-6 rounded-2xl bg-white/5 border border-white/10 shadow-xl overflow-hidden relative">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white/60 mb-2 uppercase tracking-tight">
+            <Settings className="w-4 h-4" /> AUTO-CLICK CONFIGURATION
+          </div>
+          
+          <div className="space-y-6">
+            <div className="space-y-3">
+              <label className="text-[10px] font-mono uppercase text-white/40 tracking-widest">Scheduled Time (HH:MM:SS:MS)</label>
+              <div className="flex gap-2">
+                <input type="time" step="1" value={targetTimeStr} onChange={(e) => setTargetTimeStr(e.target.value)} className="flex-1 bg-white/5 border border-white/10 rounded-lg px-4 py-3 font-mono text-xl text-white outline-none focus:ring-1 focus:ring-red-500/50 transition-all font-mono" />
+                <input type="number" min="0" max="999" value={targetMillis} onChange={(e) => setTargetMillis(Number(e.target.value))} className="w-24 bg-white/5 border border-white/10 rounded-lg px-4 py-3 font-mono text-xl text-red-500 outline-none font-mono" />
+              </div>
             </div>
-            
-            <div className="space-y-6">
-              <div className="space-y-3">
-                <label className="text-[10px] font-mono uppercase text-white/40 tracking-widest">Scheduled Time (HH:MM:SS:MS)</label>
-                <div className="flex gap-2">
-                  <input type="time" step="1" value={targetTimeStr} onChange={(e) => setTargetTimeStr(e.target.value)} className="flex-1 bg-white/5 border border-white/10 rounded-lg px-4 py-3 font-mono text-xl text-white outline-none focus:ring-1 focus:ring-red-500/50 transition-all font-mono" />
-                  <input type="number" min="0" max="999" value={targetMillis} onChange={(e) => setTargetMillis(Number(e.target.value))} className="w-24 bg-white/5 border border-white/10 rounded-lg px-4 py-3 font-mono text-xl text-red-500 outline-none font-mono" />
+
+            {/* Advanced Drift Adjustment */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <label className="text-[10px] font-mono uppercase text-white/40 tracking-widest">Manual Time Offset (Time.is Sync)</label>
+                <div className="flex items-center gap-2">
+                   <span className={`text-[10px] font-mono ${manualOffset >= 0 ? 'text-green-400' : 'text-red-400'}`}>{manualOffset >= 0 ? '+' : ''}{manualOffset}ms</span>
                 </div>
               </div>
-
-              {/* Pixel Coordinates Controls */}
-              <div className="space-y-3">
-                <label className="text-[10px] font-mono uppercase text-white/40 tracking-widest">Target Pixel Coordinates</label>
-                <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                        <div className="flex items-center justify-between text-[10px] font-mono text-white/30">
-                            <span>X AXIS</span>
-                            <span>{pixelCoords.x}PX</span>
-                        </div>
-                        <div className="flex gap-2">
-                           <button onClick={() => setCoords(p => ({...p, x: ((pixelCoords.x - 1) / window.innerWidth) * 100}))} className="p-2 bg-white/5 border border-white/10 rounded-lg hover:bg-white/10 text-white transition-colors"><Minus className="w-4 h-4" /></button>
-                           <button onClick={() => setCoords(p => ({...p, x: ((pixelCoords.x + 1) / window.innerWidth) * 100}))} className="p-2 bg-white/5 border border-white/10 rounded-lg hover:bg-white/10 text-white transition-colors"><Plus className="w-4 h-4" /></button>
-                        </div>
-                    </div>
-                    <div className="space-y-2">
-                        <div className="flex items-center justify-between text-[10px] font-mono text-white/30">
-                            <span>Y AXIS</span>
-                            <span>{pixelCoords.y}PX</span>
-                        </div>
-                        <div className="flex gap-2">
-                           <button onClick={() => setCoords(p => ({...p, y: ((pixelCoords.y - 1) / window.innerHeight) * 100}))} className="p-2 bg-white/5 border border-white/10 rounded-lg hover:bg-white/10 text-white transition-colors"><Minus className="w-4 h-4" /></button>
-                           <button onClick={() => setCoords(p => ({...p, y: ((pixelCoords.y + 1) / window.innerHeight) * 100}))} className="p-2 bg-white/5 border border-white/10 rounded-lg hover:bg-white/10 text-white transition-colors"><Plus className="w-4 h-4" /></button>
-                        </div>
-                    </div>
+              <div className="flex items-center gap-4">
+                <input 
+                  type="range" 
+                  min="-500" 
+                  max="500" 
+                  value={manualOffset} 
+                  onChange={(e) => setManualOffset(parseInt(e.target.value))}
+                  className="flex-1 accent-red-500 h-1.5 bg-white/10 rounded-lg appearance-none cursor-pointer"
+                />
+                <div className="flex gap-1">
+                  <button onClick={() => setManualOffset(prev => prev - 1)} className="px-2 py-1 bg-white/5 border border-white/10 rounded text-[10px] hover:bg-white/10 transition-colors">-1</button>
+                  <button onClick={() => setManualOffset(prev => prev + 1)} className="px-2 py-1 bg-white/5 border border-white/10 rounded text-[10px] hover:bg-white/10 transition-colors">+1</button>
+                  <button onClick={() => setManualOffset(0)} className="px-2 py-1 bg-white/5 border border-white/10 rounded text-[10px] hover:bg-white/10 text-white/40 transition-colors">0</button>
                 </div>
               </div>
-
-              <button onClick={() => setIsArmed(!isArmed)} className={`w-full py-5 rounded-2xl font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-3 ${isArmed ? 'bg-red-600 shadow-lg shadow-red-600/30' : 'bg-green-600 shadow-lg shadow-green-600/30'}`}>
-                {isArmed ? <Square className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current" />}
-                {isArmed ? 'DISARM SYSTEM' : 'ARM PRECISION CLICKER'}
-              </button>
+              <p className="text-[9px] text-white/20 italic font-light leading-relaxed">
+                * If the clock is drifting compared to Time.is, adjust this offset until they match perfectly.
+              </p>
             </div>
-          </section>
 
-          {/* Placement Stage */}
-          <section className="space-y-4 p-6 rounded-2xl bg-white/5 border border-white/10 flex flex-col min-h-[450px]">
-            <div className="flex items-center gap-2 text-sm font-semibold text-white/60 mb-2 uppercase tracking-tight">
-              <Crosshair className="w-4 h-4" /> PRECISION PLACEMENT STAGE
-            </div>
-            
-            <div ref={stageRef} onClick={handleStageClick} className="flex-1 relative bg-black/60 border border-white/5 rounded-2xl overflow-hidden cursor-crosshair group">
-              {/* Grid Lines */}
-              <div className="absolute inset-0 grid grid-cols-12 grid-rows-12 opacity-5 pointer-events-none transition-opacity group-hover:opacity-[0.08]">
-                {Array.from({ length: 144 }).map((_, i) => (<div key={i} className="border-[0.5px] border-white" />))}
-              </div>
-
-              {/* Single Target Point */}
-              <motion.div
-                animate={{ left: `${coords.x}%`, top: `${coords.y}%` }}
-                transition={{ type: 'spring', damping: 25, stiffness: 400 }}
-                className="absolute w-12 h-12 -ml-6 -mt-6 z-10 pointer-events-none"
-              >
-                <div className="absolute inset-0 rounded-full border border-red-500 bg-red-500/20 flex items-center justify-center shadow-[0_0_15px_rgba(239,68,68,0.3)] backdrop-blur-[1px]">
-                   <div className="w-1.5 h-1.5 bg-red-500 rounded-full" />
-                </div>
-                <div className="absolute top-1/2 left-[-20px] right-[-20px] h-px bg-red-500/30" />
-                <div className="absolute left-1/2 top-[-20px] bottom-[-20px] w-px bg-red-500/30" />
-              </motion.div>
-
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 text-[9px] font-mono text-white/20 uppercase tracking-[0.2em] whitespace-nowrap">
-                Click canvas to relocate target point
-              </div>
-            </div>
-          </section>
-        </div>
+            <button onClick={() => setIsArmed(!isArmed)} className={`w-full py-5 rounded-2xl font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-3 ${isArmed ? 'bg-red-600 shadow-lg shadow-red-600/30' : 'bg-green-600 shadow-lg shadow-green-600/30'}`}>
+              {isArmed ? <Square className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current" />}
+              {isArmed ? 'DISARM SYSTEM' : 'ARM PRECISION CLICKER'}
+            </button>
+          </div>
+        </section>
 
         {/* System Activity Logs */}
         <section className="p-6 rounded-2xl bg-white/5 border border-white/10">
           <div className="flex items-center justify-between mb-6 text-sm font-semibold text-white/60 uppercase tracking-tight">
-            <div className="flex items-center gap-2"><History className="w-4 h-4" /> SYSTEM ACTIVITY LOGS</div>
+            <div className="flex items-center gap-2"><HistoryIcon className="w-4 h-4" /> SYSTEM ACTIVITY LOGS</div>
             <button onClick={() => setLogs([])} className="text-[10px] font-mono uppercase text-white/20 hover:text-red-400 border border-white/5 px-3 py-1 rounded-lg transition-colors">Clear All</button>
           </div>
           <div className="overflow-x-auto">
@@ -375,6 +410,42 @@ export default function App() {
       <footer className="mt-16 text-center text-[10px] font-mono text-white/10 uppercase tracking-[0.5em] px-4 font-light">
         PRECISION ENGINE v3.0.0-SINGLE • ATOMIC CLOCK SYNC READY
       </footer>
+
+      {/* Global Draggable Target Point Overlay */}
+      <AnimatePresence>
+        {showTarget && (
+          <motion.div
+            initial={{ scale: 0, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0, opacity: 0 }}
+            drag
+            dragMomentum={false}
+            onDrag={(e, info) => {
+              // Update percentage coords based on viewport position
+              // We'll calculate the center of the draggable element
+              const x = (info.point.x / window.innerWidth) * 100;
+              const y = (info.point.y / window.innerHeight) * 100;
+              setCoords({ x, y });
+            }}
+            className="fixed z-[99999] w-12 h-12 -ml-6 -mt-6 cursor-move group"
+            style={{ left: `${coords.x}%`, top: `${coords.y}%` }}
+          >
+            <div className="absolute inset-0 rounded-full border-2 border-red-500 bg-red-500/30 flex items-center justify-center shadow-[0_0_20px_rgba(239,68,68,0.5)] backdrop-blur-sm">
+                <span className="text-white font-bold text-xs select-none">1</span>
+                <div className="w-1.5 h-1.5 bg-white rounded-full absolute" />
+            </div>
+            
+            {/* Visual Crosshair for the draggable target */}
+            <div className="absolute top-1/2 left-[-15px] right-[-15px] h-px bg-red-500/50 group-active:bg-red-500" />
+            <div className="absolute left-1/2 top-[-15px] bottom-[-15px] w-px bg-red-500/50 group-active:bg-red-500" />
+            
+            {/* Tooltip showing coords */}
+            <div className="absolute top-[110%] left-1/2 -translate-x-1/2 bg-black/80 backdrop-blur-md px-2 py-1 rounded text-[8px] font-mono text-white/60 border border-white/10 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity">
+               {Math.round(pixelCoords.x)}PX, {Math.round(pixelCoords.y)}PX
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
