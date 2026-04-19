@@ -30,5 +30,54 @@ Mỗi khi bạn muốn cập nhật code hoặc build APK, hãy chạy 2 lệnh 
 3.  Nhấn nút **Run** (hình tam giác xanh) để chạy trực tiếp trên điện thoại.
 4.  Để lấy file APK: Vào **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
 
+## QUAN TRỌNG: Để ứng dụng xuất hiện trong menu "Hỗ trợ" (Accessibility)
+
+Để Android nhận diện được tính năng Auto Click, bạn **PHẢI** thực hiện các bước cấu hình Manifest này trong Android Studio (vì Capacitor không tự động thêm các dịch vụ đặc biệt):
+
+### 1. Đăng ký Service trong `AndroidManifest.xml`
+Mở file `android/app/src/main/AndroidManifest.xml`, tìm thẻ `<application>` và thêm đoạn mã sau vào **bên trong** thẻ đó:
+
+```xml
+<service
+    android:name="com.vinatime.precision.AutoClickService"
+    android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+    android:exported="false">
+    <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService" />
+    </intent-filter>
+    <meta-data
+        android:name="android.accessibilityservice"
+        android:resource="@xml/accessibility_service_config" />
+</service>
+```
+
+### 2. Đăng ký Plugin trong `MainActivity.java`
+Mở file `android/app/src/main/java/com/vinatime/precision/MainActivity.java` và chỉnh sửa như sau:
+
+```java
+package com.vinatime.precision;
+
+import android.os.Bundle;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // Đăng ký Plugin AutoClicker
+        registerPlugin(AutoClickerPlugin.class);
+    }
+}
+```
+
+### 3. Copy các file Native từ dự án này vào Android Studio
+Bạn cần copy các file sau vào đúng vị trí tương ứng trong Android Studio:
+
+- `android-implementation/java/com/vinatime/precision/AutoClickService.java` -> `android/app/src/main/java/com/vinatime/precision/AutoClickService.java`
+- `android-implementation/java/com/vinatime/precision/AutoClickerPlugin.java` -> `android/app/src/main/java/com/vinatime/precision/AutoClickerPlugin.java`
+- `android-implementation/res/xml/accessibility_service_config.xml` -> `android/app/src/main/res/xml/accessibility_service_config.xml`
+
 ---
-**Lưu ý về "Auto Click":** Ứng dụng hiện tại chỉ hỗ trợ click bên trong giao diện web. Nếu bạn muốn click ra ngoài màn hình chính (Game, Shopee...), bạn cần tìm hiểu thêm về `AccessibilityService` trong Android Studio để lập trình thêm phần Native.
+
+## Hướng dẫn chạy dự án
+... (phần hướng dẫn build cũ bên dưới)
