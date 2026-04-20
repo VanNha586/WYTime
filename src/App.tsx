@@ -4,7 +4,7 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Clock, RefreshCcw, ChevronLeft, Info, Settings as SettingsIcon, MinusSquare, Maximize2, Power, ExternalLink } from 'lucide-react';
+import { Clock, RefreshCcw, ChevronLeft, Info, Settings as SettingsIcon, MinusSquare, Maximize2, Power } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Capacitor } from '@capacitor/core';
 
@@ -28,11 +28,10 @@ export default function App() {
   const [countdownEnabled, setCountdownEnabled] = useState(true);
   const [isMinimized, setIsMinimized] = useState(false);
   const [bubbleScale, setBubbleScale] = useState(1);
-  const [isPipActive, setIsPipActive] = useState(false);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const pipStreamRef = useRef<CanvasCaptureMediaStream | null>(null);
-  const pipRequestRef = useRef<number>();
+  const [isTargetActive, setIsTargetActive] = useState(false);
+  const [targetH, setTargetH] = useState<string>('00');
+  const [targetM, setTargetM] = useState<string>('00');
+  const [targetS, setTargetS] = useState<string>('00');
   
   // --- Refs ---
   const requestRef = useRef<number>(null);
@@ -83,117 +82,6 @@ export default function App() {
   }, [syncTime]);
 
   // --- Clock Loop ---
-  const getAdjustedTime = useCallback(() => {
-    return new Date(Date.now() + (sync?.offset || 0));
-  }, [sync]);
-
-  // Picture-in-Picture Rendering Logic
-  const renderPipFrame = useCallback(() => {
-    if (!canvasRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const width = 320;
-    const height = 160;
-    canvas.width = width;
-    canvas.height = height;
-
-    // Background
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-
-    // Border
-    ctx.strokeStyle = '#008E1A33';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(2, 2, width-4, height-4);
-
-    // Time Data
-    const now = getAdjustedTime();
-    const h = String(now.getHours()).padStart(2, '0');
-    const m = String(now.getMinutes()).padStart(2, '0');
-    const s = String(now.getSeconds()).padStart(2, '0');
-    const f = Math.floor(now.getMilliseconds() / 100);
-
-    // Time Text
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    
-    // Draw "HH:MM:"
-    ctx.font = 'italic 900 44px monospace';
-    ctx.fillStyle = '#111827';
-    const baseTime = `${h}:${m}:`;
-    const baseMetrics = ctx.measureText(baseTime);
-    const startX = (width - baseMetrics.width - 60) / 2;
-    ctx.textAlign = 'left';
-    ctx.fillText(baseTime, startX, height / 2 + 10);
-
-    // Draw "SS"
-    ctx.fillStyle = '#008E1A';
-    ctx.fillText(s, startX + baseMetrics.width, height / 2 + 10);
-
-    // Draw ".F"
-    ctx.font = 'italic 900 24px monospace';
-    ctx.fillStyle = '#F29423';
-    ctx.fillText(`.${f}`, startX + baseMetrics.width + 55, height / 2 + 15);
-
-    // Draw "BẤM!" Banner
-    const isSaleMinute = now.getSeconds() >= 57;
-    const secondsInMinute = now.getSeconds() + now.getMilliseconds() / 1000;
-    const isBamFinal = secondsInMinute >= 59.5;
-    
-    if (countdownEnabled && isSaleMinute && isBamFinal) {
-      ctx.fillStyle = '#008E1A';
-      ctx.fillRect(width/2 - 50, 15, 100, 35);
-      ctx.font = 'italic 900 20px sans-serif';
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.fillText('BẤM!', width/2, 33);
-    }
-
-    pipRequestRef.current = requestAnimationFrame(renderPipFrame);
-  }, [countdownEnabled, getAdjustedTime]);
-
-  useEffect(() => {
-    if (isPipActive) {
-      pipRequestRef.current = requestAnimationFrame(renderPipFrame);
-    } else if (pipRequestRef.current) {
-      cancelAnimationFrame(pipRequestRef.current);
-    }
-    return () => {
-      if (pipRequestRef.current) cancelAnimationFrame(pipRequestRef.current);
-    };
-  }, [isPipActive, renderPipFrame]);
-
-  const togglePip = async () => {
-    try {
-      if (isPipActive) {
-        if (document.pictureInPictureElement) {
-          await document.exitPictureInPicture();
-        }
-        setIsPipActive(false);
-      } else {
-        if (!videoRef.current || !canvasRef.current) return;
-        
-        if (!pipStreamRef.current) {
-          pipStreamRef.current = (canvasRef.current as any).captureStream(30);
-          videoRef.current.srcObject = pipStreamRef.current;
-        }
-
-        await videoRef.current.play();
-        await videoRef.current.requestPictureInPicture();
-        setIsPipActive(true);
-
-        videoRef.current.addEventListener('leavepictureinpicture', () => {
-          setIsPipActive(false);
-        }, { once: true });
-      }
-    } catch (err) {
-      console.error("PiP error:", err);
-      alert("Tính năng Cửa sổ nổi (PiP) bị chặn hoặc không hỗ trợ. Sếp thử lại hoặc dùng Chrome nhé!");
-    }
-  };
-
   const updateClock = useCallback(() => {
     const now = Date.now();
     const adjustedTime = now + (sync?.offset || 0);
@@ -234,19 +122,31 @@ export default function App() {
   const currentSeconds = date.getSeconds();
   const currentMs = date.getMilliseconds();
   
-  // Progress from 0% at :57.000 to 100% at :00.000 (next minute)
+  // Calculate relative to target time if set
+  const targetDate = new Date(date);
+  targetDate.setHours(parseInt(targetH), parseInt(targetM), parseInt(targetS), 0);
+  const timeToTarget = targetDate.getTime() - currentTime;
+
+  // Progress from 0% at :57.000 to 100% at :00.000 (next minute) 
+  // OR 3s before target time
   let barWidth = 0;
   let showCountdown = false;
 
-  if (currentSeconds >= 57) {
+  if (isTargetActive && timeToTarget > 0 && timeToTarget <= 3000) {
+    showCountdown = true;
+    barWidth = ((3000 - timeToTarget) / 3000) * 100;
+  } else if (countdownEnabled && currentSeconds >= 57) {
     showCountdown = true;
     const elapsedMsSinceStart = (currentSeconds - 57) * 1000 + currentMs;
     barWidth = Math.min(100, (elapsedMsSinceStart / 3000) * 100);
-  } else if (currentSeconds < 1) {
-    // Hold 100% for the first second of the new minute to show "Success"
+  } else if (countdownEnabled && currentSeconds < 1) {
     showCountdown = true;
     barWidth = 100;
   }
+
+  const isTargetHit = isTargetActive && Math.abs(timeToTarget) <= 500;
+  const isBamTarget = isTargetActive && timeToTarget <= 500 && timeToTarget >= -1000;
+  const isBamMinute = false; // "BẤM!" now only shows for target hit per user request
 
   return (
     <div className="min-h-screen bg-[#F0F4F2] text-[#1A1A1A] font-sans selection:bg-[#008E1A]/20 flex flex-col items-center">
@@ -384,7 +284,7 @@ export default function App() {
                   <div className="mt-8 pb-16">
                     {/* BẤM Call to Action */}
                     <AnimatePresence>
-                      {showCountdown && barWidth >= 83.3 && (
+                      {showCountdown && isBamTarget && (
                         <motion.div
                           initial={{ opacity: 0, y: 55 }}
                           animate={{ opacity: 1, y: 55 }}
@@ -454,18 +354,48 @@ export default function App() {
 
           {/* Controls */}
           <div className="space-y-4 pb-12 w-full max-w-sm mx-auto">
-            {/* PiP Toggle Button */}
-            <button
-              onClick={togglePip}
-              className={`w-full py-5 rounded-2xl font-bold flex items-center justify-center gap-3 transition-all active:scale-95 border-2 ${
-                isPipActive 
-                ? 'bg-gray-100 text-gray-500 border-gray-200' 
-                : 'bg-white text-[#008E1A] border-[#008E1A]'
-              }`}
-            >
-              <ExternalLink className="w-5 h-5" />
-              {isPipActive ? 'Đang bật cửa sổ nổi' : 'Hiện ngoài màn hình (PiP)'}
-            </button>
+            {/* Target Time Picker Section */}
+            <div className={`bg-white rounded-[32px] p-6 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border transition-all duration-300 ${isTargetActive ? 'border-green-500 ring-4 ring-green-50' : 'border-gray-100 opacity-80'}`}>
+              <div className="flex items-center justify-between mb-4">
+                <span className="text-[13px] font-bold text-gray-800 uppercase tracking-wider">Hẹn giờ săn sale</span>
+                <div 
+                  className={`w-12 h-6 rounded-full relative transition-colors p-1 cursor-pointer ${isTargetActive ? 'bg-[#008E1A]' : 'bg-gray-200'}`}
+                  onClick={() => setIsTargetActive(!isTargetActive)}
+                >
+                  <motion.div 
+                    animate={{ x: isTargetActive ? 24 : 0 }}
+                    className="w-4 h-4 bg-white rounded-full shadow-sm"
+                  />
+                </div>
+              </div>
+
+              <div className={`flex items-center justify-center gap-3 transition-opacity ${isTargetActive ? 'opacity-100' : 'opacity-40 pointer-events-none'}`}>
+                {[
+                  { val: targetH, set: setTargetH, label: 'Giờ', max: 23 },
+                  { val: targetM, set: setTargetM, label: 'Phút', max: 59 },
+                  { val: targetS, set: setTargetS, label: 'Giây', max: 59 }
+                ].map((item, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      value={item.val}
+                      onChange={(e) => {
+                        let v = parseInt(e.target.value || '0');
+                        if (v > item.max) v = item.max;
+                        if (v < 0) v = 0;
+                        item.set(v.toString().padStart(2, '0'));
+                      }}
+                      className="w-16 h-14 bg-gray-50 rounded-2xl border-2 border-transparent focus:border-[#008E1A] focus:bg-white text-center font-mono font-black text-2xl text-[#111827] transition-all outline-none"
+                    />
+                    {idx < 2 && <span className="font-mono font-black text-2xl text-gray-300">:</span>}
+                  </div>
+                ))}
+              </div>
+              
+              <p className="text-center text-[11px] text-gray-400 font-medium mt-4">
+                {!isTargetActive ? 'Bật công tắc để kích hoạt hẹn giờ' : (isTargetHit ? '⏰ Đã đến lúc chốt đơn!' : 'Sẽ báo BẤM! vào 0.5s cuối trước mốc này')}
+              </p>
+            </div>
 
             <div className="flex items-center justify-between p-5 bg-gray-50 rounded-[30px] border border-gray-100/50">
               <div className="flex items-center gap-4">
@@ -489,10 +419,6 @@ export default function App() {
             </button>
           </div>
         </main>
-
-        {/* Hidden internal elements for PiP Feature */}
-        <canvas ref={canvasRef} className="hidden" />
-        <video ref={videoRef} className="hidden" muted playsInline />
 
         {/* Footer Status */}
         <footer className="p-8 flex justify-center gap-8">
