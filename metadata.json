@@ -1,6 +1,6 @@
 {
-  "name": "VinaTime Precision",
-  "description": "High-precision atomic clock synced with Vietnam time (Asia/Ho_Chi_Minh) for micro-second accuracy.",
+  "name": "Đồng hồ Săn Sale",
+  "description": "Đồng hồ nguyên tử độ chính xác cao, chuyên dụng để săn sale trên các sàn thương mại điện tử với tính năng đếm ngược 3 giây cuối.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }
