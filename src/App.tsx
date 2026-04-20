@@ -4,7 +4,7 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Clock, RefreshCcw, ChevronLeft, Info, Settings as SettingsIcon, MinusSquare, Maximize2, Power } from 'lucide-react';
+import { Clock, RefreshCcw, ChevronLeft, Info, Settings as SettingsIcon, MinusSquare, Maximize2, Power, ExternalLink } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Capacitor } from '@capacitor/core';
 
@@ -28,6 +28,11 @@ export default function App() {
   const [countdownEnabled, setCountdownEnabled] = useState(true);
   const [isMinimized, setIsMinimized] = useState(false);
   const [bubbleScale, setBubbleScale] = useState(1);
+  const [isPipActive, setIsPipActive] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const pipStreamRef = useRef<CanvasCaptureMediaStream | null>(null);
+  const pipRequestRef = useRef<number>();
   
   // --- Refs ---
   const requestRef = useRef<number>(null);
@@ -78,6 +83,117 @@ export default function App() {
   }, [syncTime]);
 
   // --- Clock Loop ---
+  const getAdjustedTime = useCallback(() => {
+    return new Date(Date.now() + (sync?.offset || 0));
+  }, [sync]);
+
+  // Picture-in-Picture Rendering Logic
+  const renderPipFrame = useCallback(() => {
+    if (!canvasRef.current) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const width = 320;
+    const height = 160;
+    canvas.width = width;
+    canvas.height = height;
+
+    // Background
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+
+    // Border
+    ctx.strokeStyle = '#008E1A33';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, width-4, height-4);
+
+    // Time Data
+    const now = getAdjustedTime();
+    const h = String(now.getHours()).padStart(2, '0');
+    const m = String(now.getMinutes()).padStart(2, '0');
+    const s = String(now.getSeconds()).padStart(2, '0');
+    const f = Math.floor(now.getMilliseconds() / 100);
+
+    // Time Text
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    
+    // Draw "HH:MM:"
+    ctx.font = 'italic 900 44px monospace';
+    ctx.fillStyle = '#111827';
+    const baseTime = `${h}:${m}:`;
+    const baseMetrics = ctx.measureText(baseTime);
+    const startX = (width - baseMetrics.width - 60) / 2;
+    ctx.textAlign = 'left';
+    ctx.fillText(baseTime, startX, height / 2 + 10);
+
+    // Draw "SS"
+    ctx.fillStyle = '#008E1A';
+    ctx.fillText(s, startX + baseMetrics.width, height / 2 + 10);
+
+    // Draw ".F"
+    ctx.font = 'italic 900 24px monospace';
+    ctx.fillStyle = '#F29423';
+    ctx.fillText(`.${f}`, startX + baseMetrics.width + 55, height / 2 + 15);
+
+    // Draw "BẤM!" Banner
+    const isSaleMinute = now.getSeconds() >= 57;
+    const secondsInMinute = now.getSeconds() + now.getMilliseconds() / 1000;
+    const isBamFinal = secondsInMinute >= 59.5;
+    
+    if (countdownEnabled && isSaleMinute && isBamFinal) {
+      ctx.fillStyle = '#008E1A';
+      ctx.fillRect(width/2 - 50, 15, 100, 35);
+      ctx.font = 'italic 900 20px sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.fillText('BẤM!', width/2, 33);
+    }
+
+    pipRequestRef.current = requestAnimationFrame(renderPipFrame);
+  }, [countdownEnabled, getAdjustedTime]);
+
+  useEffect(() => {
+    if (isPipActive) {
+      pipRequestRef.current = requestAnimationFrame(renderPipFrame);
+    } else if (pipRequestRef.current) {
+      cancelAnimationFrame(pipRequestRef.current);
+    }
+    return () => {
+      if (pipRequestRef.current) cancelAnimationFrame(pipRequestRef.current);
+    };
+  }, [isPipActive, renderPipFrame]);
+
+  const togglePip = async () => {
+    try {
+      if (isPipActive) {
+        if (document.pictureInPictureElement) {
+          await document.exitPictureInPicture();
+        }
+        setIsPipActive(false);
+      } else {
+        if (!videoRef.current || !canvasRef.current) return;
+        
+        if (!pipStreamRef.current) {
+          pipStreamRef.current = (canvasRef.current as any).captureStream(30);
+          videoRef.current.srcObject = pipStreamRef.current;
+        }
+
+        await videoRef.current.play();
+        await videoRef.current.requestPictureInPicture();
+        setIsPipActive(true);
+
+        videoRef.current.addEventListener('leavepictureinpicture', () => {
+          setIsPipActive(false);
+        }, { once: true });
+      }
+    } catch (err) {
+      console.error("PiP error:", err);
+      alert("Tính năng Cửa sổ nổi (PiP) bị chặn hoặc không hỗ trợ. Sếp thử lại hoặc dùng Chrome nhé!");
+    }
+  };
+
   const updateClock = useCallback(() => {
     const now = Date.now();
     const adjustedTime = now + (sync?.offset || 0);
@@ -337,8 +453,21 @@ export default function App() {
           </section>
 
           {/* Controls */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between bg-white rounded-3xl p-5 shadow-sm border border-gray-50">
+          <div className="space-y-4 pb-12 w-full max-w-sm mx-auto">
+            {/* PiP Toggle Button */}
+            <button
+              onClick={togglePip}
+              className={`w-full py-5 rounded-2xl font-bold flex items-center justify-center gap-3 transition-all active:scale-95 border-2 ${
+                isPipActive 
+                ? 'bg-gray-100 text-gray-500 border-gray-200' 
+                : 'bg-white text-[#008E1A] border-[#008E1A]'
+              }`}
+            >
+              <ExternalLink className="w-5 h-5" />
+              {isPipActive ? 'Đang bật cửa sổ nổi' : 'Hiện ngoài màn hình (PiP)'}
+            </button>
+
+            <div className="flex items-center justify-between p-5 bg-gray-50 rounded-[30px] border border-gray-100/50">
               <div className="flex items-center gap-4">
                 <div className={`w-12 h-6 rounded-full relative transition-colors p-1 cursor-pointer ${countdownEnabled ? 'bg-[#008E1A]' : 'bg-gray-200'}`}
                   onClick={() => setCountdownEnabled(!countdownEnabled)}
@@ -360,6 +489,10 @@ export default function App() {
             </button>
           </div>
         </main>
+
+        {/* Hidden internal elements for PiP Feature */}
+        <canvas ref={canvasRef} className="hidden" />
+        <video ref={videoRef} className="hidden" muted playsInline />
 
         {/* Footer Status */}
         <footer className="p-8 flex justify-center gap-8">
