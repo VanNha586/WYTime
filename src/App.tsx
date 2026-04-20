@@ -83,14 +83,21 @@ export default function App() {
 
   const handleManualClick = () => {
     triggerHaptic();
-    addRipple(position.x, position.y);
     
-    // Native Bridge Trigger
-    if (Capacitor.getPlatform() === 'android') {
-      AutoClicker.nativeClick({ 
-        x: Math.round(position.x), 
-        y: Math.round(position.y) 
-      }).catch((e: any) => console.warn('Native click failed:', e));
+    // Calculate absolute screen coordinates for Native Bridge
+    if (containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      // 'position' is relative to the container. We add rect.left/top for window relative, 
+      // then multiply by devicePixelRatio for physical screen pixels.
+      const physicalX = Math.round((rect.left + position.x + 20) * (window.devicePixelRatio || 1));
+      const physicalY = Math.round((rect.top + position.y + 20) * (window.devicePixelRatio || 1));
+      
+      addRipple(position.x, position.y);
+
+      if (Capacitor.getPlatform() === 'android') {
+        AutoClicker.nativeClick({ x: physicalX, y: physicalY })
+          .catch((e: any) => console.warn('Native click failed:', e));
+      }
     }
   };
 
@@ -333,12 +340,12 @@ export default function App() {
                   <div className="text-[6px] font-mono text-white/10 uppercase tracking-widest mt-1">Ref: 2026.Node.1A</div>
                 </div>
                 
-                <div className="flex items-baseline font-mono font-black italic">
-                  <span className="text-8xl text-white tracking-tighter drop-shadow-[0_0_15px_rgba(255,255,255,0.1)]">{t.h}</span>
-                  <span className="text-4xl text-white/5 px-2 mb-8">:</span>
-                  <span className="text-8xl text-white tracking-tighter drop-shadow-[0_0_15px_rgba(255,255,255,0.1)]">{t.m}</span>
-                  <span className="text-4xl text-white/5 px-2 mb-8">:</span>
-                  <span className="text-8xl text-red-600 tracking-tighter drop-shadow-[0_0_20px_rgba(220,38,38,0.2)]">{t.s}</span>
+                <div className="flex items-baseline font-mono font-black italic gap-1">
+                  <span className="text-6xl sm:text-8xl text-white tracking-tighter drop-shadow-[0_0_15px_rgba(255,255,255,0.1)]">{t.h}</span>
+                  <span className="text-3xl sm:text-4xl text-white/5 pb-2">:</span>
+                  <span className="text-6xl sm:text-8xl text-white tracking-tighter drop-shadow-[0_0_15px_rgba(255,255,255,0.1)]">{t.m}</span>
+                  <span className="text-3xl sm:text-4xl text-white/5 pb-2">:</span>
+                  <span className="text-6xl sm:text-8xl text-red-600 tracking-tighter drop-shadow-[0_0_20px_rgba(220,38,38,0.2)]">{t.s}</span>
                 </div>
 
                 <div className="mt-12 flex items-center gap-5">
